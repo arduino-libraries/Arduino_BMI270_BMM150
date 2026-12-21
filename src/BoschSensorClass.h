@@ -53,38 +53,59 @@ public:
 
   void end() {
     bmi2_set_fifo_config(BMI2_FIFO_GYR_EN | BMI2_FIFO_ACC_EN, 0, bmi2);
+    bmi2_map_data_int(BMI2_FWM_INT, BMI2_INT_NONE, bmi2);
+    bmi2_set_command_register(BMI2_FIFO_FLUSH_CMD, bmi2);
     continuousMode = false;
+    _countA = 0;
+    _countG = 0;
+    _availableA = 0;
+    _availableG = 0;
   }
 
   int available(BoschSensorType_t sensor) {
-    uint16_t status;
-    bmi2_get_int_status(&status, bmi2);
-    if ((status & BMI2_FWM_INT_STATUS_MASK) == 0) {
-      return 0;
-    }
     switch (sensor) {
       case BMI270_ACCELEROMETER:
         if (_availableA != 0) {
-          return 1;
+          return _availableA;
         }
         break;
       case BMI270_GYROSCOPE:
         if (_availableG != 0) {
-          return 1;
+          return _availableG;
         }
         break;
     }
-    bmi2_get_fifo_length(&status, bmi2);
-    auto ret = bmi2_read_fifo_data(&fifoFrame, bmi2);
-    if (ret != 0) {
+    uint16_t status = 0;
+    if (bmi2_get_int_status(&status, bmi2) != BMI2_OK) {
       return 0;
     }
-    _available = min((size_t)status, sizeof(fifoData)) / (6 + 6); // 6 bytes per accel sample
-    _availableG = _available;
-    _availableA = _available;
-    ret = bmi2_extract_accel(accel_data, &_available, &fifoFrame, bmi2);
-    ret = bmi2_extract_gyro(gyro_data, &_available, &fifoFrame, bmi2);
-    return _available;
+    if ((status & BMI2_FWM_INT_STATUS_MASK) == 0) {
+      return 0;
+    }
+    uint16_t fifo_length = 0;
+    if (bmi2_get_fifo_length(&fifo_length, bmi2) != BMI2_OK) {
+      return 0;
+    }
+    size_t bytes_to_read = min((size_t)fifo_length, sizeof(fifoData));
+    uint16_t requested = static_cast<uint16_t>(bytes_to_read / (6 + 6)); // 6 bytes per accel + 6 per gyro sample
+    if (requested == 0) {
+      return 0;
+    }
+    fifoFrame.data = fifoData;
+    fifoFrame.length = static_cast<uint16_t>(requested * (6 + 6));
+    auto ret = bmi2_read_fifo_data(&fifoFrame, bmi2);
+    if (ret != BMI2_OK) {
+      return 0;
+    }
+    uint16_t accel_count = requested;
+    uint16_t gyro_count = requested;
+    int8_t acc_ret = bmi2_extract_accel(accel_data, &accel_count, &fifoFrame, bmi2);
+    int8_t gyr_ret = bmi2_extract_gyro(gyro_data, &gyro_count, &fifoFrame, bmi2);
+    _countA = (acc_ret >= BMI2_OK) ? accel_count : 0;
+    _countG = (gyr_ret >= BMI2_OK) ? gyro_count : 0;
+    _availableA = _countA;
+    _availableG = _countG;
+    return (sensor == BMI270_ACCELEROMETER) ? _availableA : _availableG;
   }
 
   int hasData(BoschSensorType_t sensor) {
@@ -98,16 +119,24 @@ public:
   }
 
   void getGyroscopeData(struct bmi2_sens_axes_data* gyr) {
-    gyr->x = gyro_data[samples_count - 1 - _availableG].x;
-    gyr->y = gyro_data[samples_count - 1 - _availableG].y;
-    gyr->z = gyro_data[samples_count - 1 - _availableG].z;
+    if (_availableG == 0 || _availableG > _countG) {
+      return;
+    }
+    size_t index = _countG - _availableG;
+    gyr->x = gyro_data[index].x;
+    gyr->y = gyro_data[index].y;
+    gyr->z = gyro_data[index].z;
     _availableG--;
   }
 
   void getAccelerometerData(struct bmi2_sens_axes_data* acc) {
-    acc->x = accel_data[samples_count - 1 - _availableA].x;
-    acc->y = accel_data[samples_count - 1 - _availableA].y;
-    acc->z = accel_data[samples_count - 1 - _availableA].z;
+    if (_availableA == 0 || _availableA > _countA) {
+      return;
+    }
+    size_t index = _countA - _availableA;
+    acc->x = accel_data[index].x;
+    acc->y = accel_data[index].y;
+    acc->z = accel_data[index].z;
     _availableA--;
   }
 
@@ -121,7 +150,8 @@ private:
   static const size_t samples_count = 8;
   bmi2_fifo_frame fifoFrame;
   uint8_t fifoData[samples_count * (6+6)];
-  uint16_t _available = 0;
+  uint16_t _countG = 0;
+  uint16_t _countA = 0;
   uint16_t _availableG = 0;
   uint16_t _availableA = 0;
   struct bmi2_sens_axes_data accel_data[samples_count];
@@ -205,7 +235,7 @@ class BoschSensorClass {
     struct dev_info mag_dev_info;
     struct bmi2_dev bmi2;
     struct bmm150_dev bmm1;
-    uint16_t _int_status;
+    uint16_t _int_status = 0;
   private:
     ContinuousMode continuousMode{&bmi2};
 };

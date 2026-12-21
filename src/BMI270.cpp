@@ -168,15 +168,16 @@ int BoschSensorClass::readAcceleration(float& x, float& y, float& z) {
 }
 
 int BoschSensorClass::accelerationAvailable() {
-  uint16_t status;
+  uint16_t status = 0;
   if (continuousMode) {
     return continuousMode.available(BMI270_ACCELEROMETER);
   }
-  bmi2_get_int_status(&status, &bmi2);
-  int ret = ((status | _int_status) & BMI2_ACC_DRDY_INT_MASK);
-  _int_status = status;
-  _int_status &= ~BMI2_ACC_DRDY_INT_MASK;
-  return ret > 0;
+  if (bmi2_get_int_status(&status, &bmi2) != BMI2_OK) {
+    return 0;
+  }
+  uint16_t ret = ((status | _int_status) & BMI2_ACC_DRDY_INT_MASK);
+  _int_status = (status | _int_status) & ~BMI2_ACC_DRDY_INT_MASK;
+  return ret != 0;
 }
 
 float BoschSensorClass::accelerationSampleRate() {
@@ -211,15 +212,16 @@ int BoschSensorClass::readGyroscope(float& x, float& y, float& z) {
 }
 
 int BoschSensorClass::gyroscopeAvailable() {
-  uint16_t status;
+  uint16_t status = 0;
   if (continuousMode) {
     return continuousMode.available(BMI270_GYROSCOPE);
   }
-  bmi2_get_int_status(&status, &bmi2);
-  int ret = ((status | _int_status) & BMI2_GYR_DRDY_INT_MASK);
-  _int_status = status;
-  _int_status &= ~BMI2_GYR_DRDY_INT_MASK;
-  return ret > 0;
+  if (bmi2_get_int_status(&status, &bmi2) != BMI2_OK) {
+    return 0;
+  }
+  uint16_t ret = ((status | _int_status) & BMI2_GYR_DRDY_INT_MASK);
+  _int_status = (status | _int_status) & ~BMI2_GYR_DRDY_INT_MASK;
+  return ret != 0;
 }
 
 float BoschSensorClass::gyroscopeSampleRate() {
@@ -244,8 +246,11 @@ int BoschSensorClass::readMagneticField(float& x, float& y, float& z) {
 }
 
 int BoschSensorClass::magneticFieldAvailable() {
-  bmm150_get_interrupt_status(&bmm1);
-  return bmm1.int_status & BMM150_INT_ASSERTED_DRDY;
+  if (bmm150_get_interrupt_status(&bmm1) != BMM150_OK ||
+      bmm1.intf_rslt != BMM150_INTF_RET_SUCCESS) {
+    return 0;
+  }
+  return (bmm1.int_status & BMM150_INT_ASSERTED_DRDY) != 0;
 }
 
 float BoschSensorClass::magneticFieldSampleRate() {
@@ -321,19 +326,27 @@ int8_t BoschSensorClass::configure_sensor(struct bmm150_dev *dev)
 {
     /* Status of api are returned to this variable. */
     int8_t rslt;
-    struct bmm150_settings settings;
+    struct bmm150_settings settings = {};
 
     /* Set powermode as normal mode */
     settings.pwr_mode = BMM150_POWERMODE_NORMAL;
     rslt = bmm150_set_op_mode(&settings, dev);
+    if (rslt == BMM150_OK && dev->intf_rslt != BMM150_INTF_RET_SUCCESS)
+    {
+        rslt = BMM150_E_COM_FAIL;
+    }
 
     if (rslt == BMM150_OK)
     {
-        /* Setting the preset mode as Low power mode
-         * i.e. data rate = 10Hz, XY-rep = 1, Z-rep = 2
+        /* Setting the preset mode as Regular mode
+         * i.e. data rate = 10Hz, XY-rep = 9, Z-rep = 15
          */
         settings.preset_mode = BMM150_PRESETMODE_REGULAR;
-        //rslt = bmm150_set_presetmode(&settings, dev);
+        rslt = bmm150_set_presetmode(&settings, dev);
+        if (rslt == BMM150_OK && dev->intf_rslt != BMM150_INTF_RET_SUCCESS)
+        {
+            rslt = BMM150_E_COM_FAIL;
+        }
 
         if (rslt == BMM150_OK)
         {
@@ -347,10 +360,10 @@ int8_t BoschSensorClass::configure_sensor(struct bmm150_dev *dev)
 
 int8_t BoschSensorClass::bmi2_i2c_read(uint8_t reg_addr, uint8_t *reg_data, uint32_t len, void *intf_ptr)
 {
-  if ((reg_data == NULL) || (len == 0) || (len > 250)) {
+  if ((reg_data == NULL) || (len == 0) || (len > 250) || (intf_ptr == NULL)) {
     return -1;
   }
-  uint8_t bytes_received;
+  size_t bytes_received;
 
   struct dev_info* dev_info = (struct dev_info*)intf_ptr;
   uint8_t dev_id = dev_info->dev_addr;
@@ -358,11 +371,17 @@ int8_t BoschSensorClass::bmi2_i2c_read(uint8_t reg_addr, uint8_t *reg_data, uint
   dev_info->_wire->beginTransmission(dev_id);
   dev_info->_wire->write(reg_addr);
   if (dev_info->_wire->endTransmission() == 0) {
-    bytes_received = dev_info->_wire->requestFrom(dev_id, len);
-    // Optionally, throw an error if bytes_received != len
-    for (uint16_t i = 0; i < bytes_received; i++)
+    bytes_received = dev_info->_wire->requestFrom(dev_id, static_cast<size_t>(len));
+    if (bytes_received != static_cast<size_t>(len)) {
+      return -1;
+    }
+    for (size_t i = 0; i < bytes_received; i++)
     {
-      reg_data[i] = dev_info->_wire->read();
+      int value = dev_info->_wire->read();
+      if (value < 0) {
+        return -1;
+      }
+      reg_data[i] = static_cast<uint8_t>(value);
     }
   } else {
     return -1;
