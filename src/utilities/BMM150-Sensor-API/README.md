@@ -21,7 +21,7 @@ compass, navigation or augmented reality.
 
 - [BMM150 product page](https://www.bosch-sensortec.com/products/motion-sensors/magnetometers-bmm150/)
 - [BMM150 datasheet](https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bmm150-ds001.pdf)
-- [BMM150 shuttle board flyer](https://www.bosch-sensortec.com/media/boschsensortec/downloads/shuttle_board_flyer/bst-dhw-fl016.pdf)
+- [BMM150 shuttle board flyer](https://www.bosch-sensortec.com/media/boschsensortec/downloads/shuttle_board_flyer/application_board_3_1/bst-bmm150-sf000.pdf)
 - [Community support page](https://community.bosch-sensortec.com)
 
 ---
